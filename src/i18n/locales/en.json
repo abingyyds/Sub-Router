@@ -1201,6 +1201,15 @@
     "logs.platformAdvance": "Platform advance",
     "logs.platformAdvanceOutstanding": "Outstanding",
     "turnstile.checking": "Please wait while we verify you are human",
-    "turnstile.failed": "Human verification failed to load. Please refresh and try again."
+    "turnstile.failed": "Human verification failed to load. Please refresh and try again.",
+    "security.reauthTitle": "Verify your identity",
+    "security.reauthDescription": "Enabling two-factor authentication is a sensitive action. Enter your login password to continue.",
+    "security.reauthPasswordLabel": "Login password",
+    "security.reauthPasswordPlaceholder": "Enter your current password",
+    "security.reauthPasswordRequired": "Please enter your account password",
+    "security.reauthConfirm": "Verify and continue",
+    "security.reauthFailed": "Verification failed. Please check your password.",
+    "security.reauthExpired": "Identity verification expired. Please verify your password again.",
+    "security.reauthOAuthHint": "Or verify with a connected account:"
   }
 }

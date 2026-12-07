@@ -1201,6 +1201,15 @@
     "logs.platformAdvance": "平台垫付",
     "logs.platformAdvanceOutstanding": "待偿还",
     "turnstile.checking": "请稍候，正在进行人机验证",
-    "turnstile.failed": "人机验证加载失败，请刷新重试"
+    "turnstile.failed": "人机验证加载失败，请刷新重试",
+    "security.reauthTitle": "验证账户身份",
+    "security.reauthDescription": "启用两步验证属于敏感操作，请先输入您的登录密码以确认身份。",
+    "security.reauthPasswordLabel": "登录密码",
+    "security.reauthPasswordPlaceholder": "请输入当前登录密码",
+    "security.reauthPasswordRequired": "请输入账户登录密码",
+    "security.reauthConfirm": "验证并继续",
+    "security.reauthFailed": "身份验证失败，请检查密码",
+    "security.reauthExpired": "身份验证已过期，请重新验证密码",
+    "security.reauthOAuthHint": "或使用已绑定的第三方账号验证："
   }
 }
