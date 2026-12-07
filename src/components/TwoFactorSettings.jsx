@@ -4,11 +4,22 @@ import { QRCodeSVG } from 'qrcode.react';
 import { useTranslation } from 'react-i18next';
 import toast from 'react-hot-toast';
 import {
+  SENSITIVE_ACTION_HEADER,
   disableDist2FA,
   enableDist2FA,
   getDist2FAStatus,
+  getDistReauthProviders,
+  reauthDistSensitiveAction,
   setupDist2FA,
 } from '../api';
+
+const TWO_FA_ENABLE_ACTION = 'twofa_enable';
+
+const isVerificationRequiredError = (error) => {
+  const status = error?.response?.status;
+  const code = error?.response?.data?.code;
+  return status === 403 && code === 'VERIFICATION_REQUIRED';
+};
 
 const initialStatus = {
   enabled: false,
@@ -23,6 +34,11 @@ export default function TwoFactorSettings() {
   const [actionLoading, setActionLoading] = useState(false);
   const [setupData, setSetupData] = useState(null);
   const [setupCode, setSetupCode] = useState('');
+  const [sensitiveGrant, setSensitiveGrant] = useState('');
+  const [reauthOpen, setReauthOpen] = useState(false);
+  const [reauthPassword, setReauthPassword] = useState('');
+  const [reauthLoading, setReauthLoading] = useState(false);
+  const [reauthProviders, setReauthProviders] = useState([]);
   const [disableOpen, setDisableOpen] = useState(false);
   const [disableCode, setDisableCode] = useState('');
 
@@ -53,19 +69,105 @@ export default function TwoFactorSettings() {
     }
   };
 
-  const startSetup = async () => {
+  const openReauthModal = useCallback(async () => {
+    setReauthPassword('');
+    setReauthOpen(true);
+    try {
+      const res = await getDistReauthProviders({ skipErrorHandler: true });
+      if (res.data?.success && Array.isArray(res.data?.data)) {
+        setReauthProviders(res.data.data);
+      } else {
+        setReauthProviders([]);
+      }
+    } catch {
+      setReauthProviders([]);
+    }
+  }, []);
+
+  const runSetupWithGrant = async (grant) => {
     setActionLoading(true);
     try {
-      const res = await setupDist2FA({ skipErrorHandler: true });
+      const res = await setupDist2FA({
+        skipErrorHandler: true,
+        headers: { [SENSITIVE_ACTION_HEADER]: grant },
+      });
       if (!res.data?.success) {
         throw new Error(res.data?.message || t('security.setupFailed'));
       }
       setSetupData(res.data.data);
       setSetupCode('');
     } catch (error) {
+      if (isVerificationRequiredError(error)) {
+        setSensitiveGrant('');
+        openReauthModal();
+        return;
+      }
       toast.error(error.response?.data?.message || error.message || t('security.setupFailed'));
     } finally {
       setActionLoading(false);
+    }
+  };
+
+  const startSetup = async () => {
+    if (!sensitiveGrant) {
+      openReauthModal();
+      return;
+    }
+    await runSetupWithGrant(sensitiveGrant);
+  };
+
+  const submitPasswordReauth = async (event) => {
+    event?.preventDefault();
+    if (!reauthPassword) {
+      toast.error(t('security.reauthPasswordRequired', '请输入账户登录密码'));
+      return;
+    }
+    setReauthLoading(true);
+    try {
+      const res = await reauthDistSensitiveAction(
+        {
+          action: TWO_FA_ENABLE_ACTION,
+          method: 'password',
+          password: reauthPassword,
+        },
+        { skipErrorHandler: true },
+      );
+      const grant = res.data?.data?.grant;
+      if (!res.data?.success || !grant) {
+        throw new Error(res.data?.message || t('security.reauthFailed', '身份验证失败，请检查密码'));
+      }
+      setSensitiveGrant(grant);
+      setReauthOpen(false);
+      setReauthPassword('');
+      await runSetupWithGrant(grant);
+    } catch (error) {
+      toast.error(error.response?.data?.message || error.message || t('security.reauthFailed', '身份验证失败，请检查密码'));
+    } finally {
+      setReauthLoading(false);
+    }
+  };
+
+  const startOAuthReauth = async (providerId) => {
+    setReauthLoading(true);
+    try {
+      const res = await reauthDistSensitiveAction(
+        {
+          action: TWO_FA_ENABLE_ACTION,
+          method: 'oauth',
+          provider: providerId,
+        },
+        { skipErrorHandler: true },
+      );
+      const redirectUrl = res.data?.data?.redirect_url || res.data?.data?.url;
+      if (redirectUrl) {
+        window.location.assign(redirectUrl);
+        return;
+      }
+      throw new Error(res.data?.message || t('security.reauthFailed', '身份验证失败'));
+    } catch (error) {
+      toast.error(error.response?.data?.message || error.message || t('security.reauthFailed', '身份验证失败'));
+    } finally {
+      setReauthLoading(false);
     }
   };
 
@@ -74,17 +176,32 @@ export default function TwoFactorSettings() {
       toast.error(t('security.enterSixDigitCode'));
       return;
     }
+    if (!sensitiveGrant) {
+      openReauthModal();
+      return;
+    }
     setActionLoading(true);
     try {
-      const res = await enableDist2FA(setupCode.trim(), { skipErrorHandler: true });
+      const res = await enableDist2FA(setupCode.trim(), {
+        skipErrorHandler: true,
+        headers: { [SENSITIVE_ACTION_HEADER]: sensitiveGrant },
+      });
       if (!res.data?.success) {
         throw new Error(res.data?.message || t('security.enableFailed'));
       }
       toast.success(t('security.enableSuccess'));
+      setSensitiveGrant('');
       setSetupData(null);
       setSetupCode('');
       await loadStatus();
     } catch (error) {
+      if (isVerificationRequiredError(error)) {
+        setSensitiveGrant('');
+        setSetupData(null);
+        openReauthModal();
+        toast.error(t('security.reauthExpired', '身份验证已过期，请重新验证密码'));
+        return;
+      }
       toast.error(error.response?.data?.message || error.message || t('security.enableFailed'));
     } finally {
       setActionLoading(false);
@@ -149,6 +266,65 @@ export default function TwoFactorSettings() {
           </button>
         </div>
       </section>
+
+      {reauthOpen && (
+        <div className="modal-overlay fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onClick={() => !reauthLoading && setReauthOpen(false)}>
+          <div className="glass max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-2xl p-6" onClick={(event) => event.stopPropagation()}>
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <h3 className="text-lg font-semibold text-page">{t('security.reauthTitle', '验证账户身份')}</h3>
+                <p className="mt-1 text-sm text-page-secondary">{t('security.reauthDescription', '启用两步验证属于敏感操作，请先输入您的登录密码以确认身份。')}</p>
+              </div>
+              <button type="button" className="text-page-muted hover:text-page" onClick={() => !reauthLoading && setReauthOpen(false)}>
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form className="mt-5" onSubmit={submitPasswordReauth}>
+              <label className="block">
+                <span className="mb-2 block text-sm font-medium text-page-label">{t('security.reauthPasswordLabel', '登录密码')}</span>
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={reauthPassword}
+                  onChange={(event) => setReauthPassword(event.target.value)}
+                  placeholder={t('security.reauthPasswordPlaceholder', '请输入当前登录密码')}
+                  className="input"
+                  autoFocus
+                />
+              </label>
+
+              {reauthProviders.length > 0 && (
+                <div className="mt-4 border-t border-page-divider pt-4">
+                  <p className="mb-2 text-xs text-page-muted">{t('security.reauthOAuthHint', '或使用已绑定的第三方账号验证：')}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {reauthProviders.map((provider) => (
+                      <button
+                        key={provider.id}
+                        type="button"
+                        disabled={reauthLoading}
+                        onClick={() => startOAuthReauth(provider.id)}
+                        className="btn-secondary px-3 py-1.5 text-xs"
+                      >
+                        {provider.name || provider.id}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-6 flex flex-wrap justify-end gap-3">
+                <button type="button" className="btn-secondary px-4 py-2" disabled={reauthLoading} onClick={() => setReauthOpen(false)}>
+                  {t('tokens.cancel')}
+                </button>
+                <button type="submit" className="btn-primary px-4 py-2" disabled={reauthLoading || !reauthPassword}>
+                  {reauthLoading ? t('topup.processing') : t('security.reauthConfirm', '验证并继续')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {setupData && (
         <div className="modal-overlay fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onClick={() => !actionLoading && setSetupData(null)}>

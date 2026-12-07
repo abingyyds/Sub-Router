@@ -460,6 +460,11 @@ export const bindUserEmail = (email, verificationCode) =>
     email,
     verification_code: verificationCode,
   });
+export const SENSITIVE_ACTION_HEADER = "X-Sensitive-Action-Grant";
+export const reauthDistSensitiveAction = (payload, config = {}) =>
+  api.post("/api/dist/user/reauth", payload, config);
+export const getDistReauthProviders = (config = {}) =>
+  api.get("/api/dist/user/reauth/providers", config);
 export const getDist2FAStatus = (config = {}) =>
   api.get("/api/dist/user/2fa/status", config);
 export const setupDist2FA = (config = {}) =>
