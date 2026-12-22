@@ -1,12 +1,19 @@
-import React, { useMemo, useState } from 'react';
-import { Bell, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Bell, CheckCheck, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSite } from '../context/SiteContext';
+import { useAuth } from '../context/AuthContext';
+import { getDistNotifications, markDistNotificationsRead } from '../api';
 
 export default function NotificationBell() {
   const { t } = useTranslation();
   const { site } = useSite();
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
+  const [personalItems, setPersonalItems] = useState([]);
+  const [personalUnreadCount, setPersonalUnreadCount] = useState(0);
+  const [personalLatestId, setPersonalLatestId] = useState(0);
+  const [markingRead, setMarkingRead] = useState(false);
 
   const notifications = useMemo(() => {
     if (!Array.isArray(site?.notifications)) return [];
@@ -15,7 +22,69 @@ export default function NotificationBell() {
       .slice(0, 20);
   }, [site?.notifications]);
 
-  if (notifications.length === 0) return null;
+  const loadPersonalNotifications = useCallback(async () => {
+    if (!user?.id) {
+      setPersonalItems([]);
+      setPersonalUnreadCount(0);
+      setPersonalLatestId(0);
+      return;
+    }
+    try {
+      const res = await getDistNotifications(
+        { page: 1, page_size: 20 },
+        { skipErrorHandler: true },
+      );
+      if (res.data?.success && res.data.data) {
+        const feed = res.data.data;
+        setPersonalItems(Array.isArray(feed.items) ? feed.items : []);
+        setPersonalUnreadCount(Number(feed.unread_counts?.payout ?? 0));
+        setPersonalLatestId(Number(feed.latest_id || 0));
+      }
+    } catch {
+      /* silent */
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    loadPersonalNotifications();
+  }, [loadPersonalNotifications]);
+
+  useEffect(() => {
+    if (open) {
+      loadPersonalNotifications();
+    }
+  }, [open, loadPersonalNotifications]);
+
+  const handleMarkPersonalRead = async () => {
+    if (markingRead || personalUnreadCount <= 0 || personalLatestId <= 0) return;
+    setMarkingRead(true);
+    try {
+      const res = await markDistNotificationsRead(
+        { before_id: personalLatestId },
+        { skipErrorHandler: true },
+      );
+      if (res.data?.success) {
+        const now = Math.floor(Date.now() / 1000);
+        setPersonalUnreadCount(0);
+        setPersonalItems((prev) =>
+          prev.map((item) => (item.read_time ? item : { ...item, read_time: now })),
+        );
+      }
+    } catch {
+      /* silent */
+    } finally {
+      setMarkingRead(false);
+    }
+  };
+
+  const formatTime = (ts) => {
+    if (!ts) return '';
+    return new Date(ts * 1000).toLocaleString();
+  };
+
+  const badgeCount = personalUnreadCount > 0 ? personalUnreadCount + notifications.length : notifications.length;
+
+  if (notifications.length === 0 && personalItems.length === 0) return null;
 
   return (
     <>
@@ -26,9 +95,11 @@ export default function NotificationBell() {
         aria-label={t('notifications.open')}
       >
         <Bell size={22} />
-        <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[11px] font-bold text-white ring-2 ring-[var(--page-bg)]">
-          {notifications.length > 9 ? '9+' : notifications.length}
-        </span>
+        {badgeCount > 0 && (
+          <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[11px] font-bold text-white ring-2 ring-[var(--page-bg)]">
+            {badgeCount > 9 ? '9+' : badgeCount}
+          </span>
+        )}
       </button>
 
       {open && (
@@ -57,17 +128,72 @@ export default function NotificationBell() {
               </button>
             </div>
 
-            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5">
-              {notifications.map((item, index) => (
-                <div key={`${item.publish_date || 'notice'}-${index}`} className="rounded-2xl border border-page-card-border bg-page-surface p-4">
-                  <div className="mb-2 inline-flex rounded-full bg-brand-500/10 px-3 py-1 text-xs font-medium text-page-link">
-                    {item.publish_date || t('notifications.notice')}
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+              {personalItems.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-page-secondary">
+                      {t('notifications.payoutSection')}
+                    </h3>
+                    {personalUnreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleMarkPersonalRead}
+                        disabled={markingRead}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-page-link hover:underline disabled:opacity-50"
+                      >
+                        <CheckCheck size={14} />
+                        {t('notifications.markAllRead')}
+                      </button>
+                    )}
                   </div>
-                  <p className="whitespace-pre-wrap text-sm leading-6 text-page-secondary">
-                    {item.content}
-                  </p>
+                  {personalItems.map((item) => (
+                    <div
+                      key={`payout-${item.id}`}
+                      className={`rounded-2xl border p-4 ${
+                        item.read_time
+                          ? 'border-page-card-border bg-page-surface'
+                          : 'border-red-500/30 bg-red-500/5'
+                      }`}
+                    >
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <span className="text-sm font-medium text-page">{item.title}</span>
+                        {!item.read_time && (
+                          <span className="shrink-0 rounded-full bg-red-500/15 px-2 py-0.5 text-[11px] font-medium text-red-500">
+                            {t('notifications.unread')}
+                          </span>
+                        )}
+                      </div>
+                      <p className="whitespace-pre-wrap text-sm leading-6 text-page-secondary">
+                        {item.content}
+                      </p>
+                      {item.created_time > 0 && (
+                        <p className="mt-2 text-xs text-page-muted">{formatTime(item.created_time)}</p>
+                      )}
+                    </div>
+                  ))}
                 </div>
-              ))}
+              )}
+
+              {notifications.length > 0 && (
+                <div className="space-y-3">
+                  {personalItems.length > 0 && (
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-page-secondary">
+                      {t('notifications.siteSection')}
+                    </h3>
+                  )}
+                  {notifications.map((item, index) => (
+                    <div key={`${item.publish_date || 'notice'}-${index}`} className="rounded-2xl border border-page-card-border bg-page-surface p-4">
+                      <div className="mb-2 inline-flex rounded-full bg-brand-500/10 px-3 py-1 text-xs font-medium text-page-link">
+                        {item.publish_date || t('notifications.notice')}
+                      </div>
+                      <p className="whitespace-pre-wrap text-sm leading-6 text-page-secondary">
+                        {item.content}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>

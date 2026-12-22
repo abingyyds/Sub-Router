@@ -18,8 +18,28 @@ import {
 import { useCurrency, useSite } from '../context/SiteContext';
 import CountUp from '../components/bits/CountUp';
 import SecurityVerificationModal from '../components/SecurityVerificationModal';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui/select';
 import toast from 'react-hot-toast';
 import { Award, ChevronDown } from 'lucide-react';
+
+const CRYPTO_NETWORKS = [
+  { value: 'tron', label: 'TRON', tag: 'TRC-20' },
+  { value: 'eth', label: 'Ethereum', tag: 'ERC-20' },
+  { value: 'bsc', label: 'BNB Smart Chain', tag: 'BEP-20' },
+  { value: 'polygon', label: 'Polygon', tag: 'PoS' },
+  { value: 'solana', label: 'Solana', tag: 'SPL' },
+];
+
+const CRYPTO_TOKEN_OPTIONS = [
+  { value: 'usdt', label: 'USDT' },
+  { value: 'usdc', label: 'USDC' },
+];
 
 export default function Dashboard() {
   const { t } = useTranslation();
@@ -43,7 +63,9 @@ export default function Dashboard() {
   const [transferring, setTransferring] = useState(false);
   const [showWithdrawModal, setShowWithdrawModal] = useState(false);
   const [withdrawAmount, setWithdrawAmount] = useState('');
-  const [withdrawMethod, setWithdrawMethod] = useState('');
+  const [withdrawNetwork, setWithdrawNetwork] = useState(CRYPTO_NETWORKS[0].value);
+  const [withdrawToken, setWithdrawToken] = useState(CRYPTO_TOKEN_OPTIONS[0].value);
+  const [withdrawAddress, setWithdrawAddress] = useState('');
   const [withdrawRemark, setWithdrawRemark] = useState('');
   const [withdrawing, setWithdrawing] = useState(false);
   const [pendingWithdraw, setPendingWithdraw] = useState(null);
@@ -59,10 +81,11 @@ export default function Dashboard() {
 
   const loadData = useCallback(async () => {
     try {
-      const [usageRes, affRes, kolRes] = await Promise.all([
+      const [usageRes, affRes, kolRes, payoutRes] = await Promise.all([
         getUserUsage(),
         getAffCode().catch(() => null),
         getDistKolStatus().catch(() => null),
+        getAffPayouts({ page: 1, page_size: 20 }).catch(() => null),
       ]);
       if (usageRes.data.success) setUsage(usageRes.data.data);
       if (affRes?.data?.success && affRes.data.data) {
@@ -70,6 +93,9 @@ export default function Dashboard() {
       }
       if (kolRes?.data?.success) {
         setDistKolStatus(kolRes.data.data || null);
+      }
+      if (payoutRes?.data?.success && Array.isArray(payoutRes.data.data)) {
+        setAffPayouts(payoutRes.data.data);
       }
     } catch (e) {
       /* interceptor */
@@ -166,6 +192,14 @@ export default function Dashboard() {
     return `${symbol}${(usdAmount * rate).toFixed(2)}`;
   };
 
+  const formatPayoutMethod = (method) => {
+    if (!method) return '-';
+    if (String(method).toLowerCase() === 'crypto') {
+      return t('topup.withdrawMethodCrypto');
+    }
+    return method;
+  };
+
   const getPayoutStatusMeta = (status) => {
     if (status === 0) {
       return {
@@ -235,7 +269,9 @@ export default function Dashboard() {
 
   const resetWithdrawForm = () => {
     setWithdrawAmount('');
-    setWithdrawMethod('');
+    setWithdrawNetwork(CRYPTO_NETWORKS[0].value);
+    setWithdrawToken(CRYPTO_TOKEN_OPTIONS[0].value);
+    setWithdrawAddress('');
     setWithdrawRemark('');
   };
 
@@ -322,7 +358,7 @@ export default function Dashboard() {
       toast.success(res.data.message || t('topup.withdrawSuccess'));
       setShowWithdrawModal(false);
       resetWithdrawForm();
-      await Promise.all([loadData(), refreshUser(), loadAffPayouts()]);
+      await Promise.all([loadData(), refreshUser()]);
       setAffDetailTab('payouts');
       setShowAffEarnings(true);
       return true;
@@ -350,14 +386,17 @@ export default function Dashboard() {
       toast.error(t('topup.withdrawExceedsBalance'));
       return;
     }
-    if (!withdrawMethod.trim()) {
-      toast.error(t('topup.enterWithdrawMethod'));
+    if (!withdrawNetwork || !withdrawAddress.trim()) {
+      toast.error(t('topup.enterWithdrawWallet'));
       return;
     }
 
     await submitWithdrawRequest({
       amount: amount / rate,
-      payment_method: withdrawMethod.trim(),
+      payment_method: 'crypto',
+      network: withdrawNetwork,
+      token: withdrawToken || CRYPTO_TOKEN_OPTIONS[0].value,
+      address: withdrawAddress.trim(),
       remark: withdrawRemark.trim(),
     });
   };
@@ -420,23 +459,7 @@ export default function Dashboard() {
   };
 
   const renderCommissionApplicationPanel = () => {
-    if (distKolStatus?.status === 0) {
-      return (
-        <div className="glass-sm rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <p className="text-sm font-medium text-page">{t('topup.kolPendingTitle')}</p>
-              <p className="mt-1 text-xs text-page-secondary">{t('topup.kolPendingDesc')}</p>
-            </div>
-            <span className="rounded-full border border-amber-500/20 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-600">
-              {t('topup.kolPendingBadge')}
-            </span>
-          </div>
-        </div>
-      );
-    }
-
-    if (distKolStatus?.status === 1 || hasCustomCommissionRate) {
+    if (hasCustomCommissionRate || distKolStatus?.status === 1) {
       return (
         <div className="glass-sm rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
           <div className="flex items-center justify-between gap-3">
@@ -454,6 +477,22 @@ export default function Dashboard() {
               {distKolStatus.admin_remark}
             </p>
           )}
+        </div>
+      );
+    }
+
+    if (distKolStatus?.status === 0) {
+      return (
+        <div className="glass-sm rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-medium text-page">{t('topup.kolPendingTitle')}</p>
+              <p className="mt-1 text-xs text-page-secondary">{t('topup.kolPendingDesc')}</p>
+            </div>
+            <span className="rounded-full border border-amber-500/20 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-600">
+              {t('topup.kolPendingBadge')}
+            </span>
+          </div>
         </div>
       );
     }
@@ -483,6 +522,63 @@ export default function Dashboard() {
             {distKolStatus.admin_remark || t('topup.kolRejectedFallback')}
           </p>
         )}
+      </div>
+    );
+  };
+
+  const latestPayout = affPayouts[0] || null;
+  const openPayoutHistory = () => {
+    setShowAffEarnings(true);
+    handleAffDetailTabChange('payouts');
+  };
+
+  const renderLatestPayoutBanner = () => {
+    if (!latestPayout || latestPayout.status === 2) {
+      return null;
+    }
+    const statusMeta = getPayoutStatusMeta(latestPayout.status);
+    const isFailed = latestPayout.status === 3;
+    const isProcessing = latestPayout.status === 1;
+    const containerClass = isFailed
+      ? 'border-red-500/30 bg-red-500/10'
+      : isProcessing
+        ? 'border-sky-500/30 bg-sky-500/10'
+        : 'border-amber-500/30 bg-amber-500/10';
+
+    return (
+      <div className={`mb-5 rounded-xl border p-4 ${containerClass}`}>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${statusMeta.className}`}>
+                {statusMeta.label}
+              </span>
+              <p className="text-sm font-medium text-page">
+                {isFailed
+                  ? t('topup.latestWithdrawFailedTitle')
+                  : isProcessing
+                    ? t('topup.latestWithdrawProcessingTitle')
+                    : t('topup.latestWithdrawPendingTitle')}
+              </p>
+            </div>
+            <p className="mt-1.5 text-xs text-page-secondary">
+              {formatPayoutAmount(latestPayout)} · {formatPayoutMethod(latestPayout.payment_method)} · {formatTime(latestPayout.created_time)}
+            </p>
+            {isFailed && (
+              <p className="mt-2 rounded-lg bg-red-500/10 px-3 py-2 text-xs leading-5 text-red-600 dark:text-red-300">
+                <span className="font-medium">{t('topup.withdrawRejectReason')}</span>
+                {latestPayout.admin_remark || t('topup.latestWithdrawFailedFallback')}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={openPayoutHistory}
+            className="btn-secondary shrink-0 self-start whitespace-nowrap px-3 py-1.5 text-xs"
+          >
+            {t('topup.viewWithdrawHistory')}
+          </button>
+        </div>
       </div>
     );
   };
@@ -614,6 +710,8 @@ export default function Dashboard() {
           <div className="mb-5">
             {renderCommissionApplicationPanel()}
           </div>
+
+          {renderLatestPayoutBanner()}
 
           <div className="grid grid-cols-3 gap-4 mb-6">
             <div className="glass-sm rounded-xl p-4 text-center">
@@ -770,12 +868,24 @@ export default function Dashboard() {
           )}
 
           <div>
-            <button
-              onClick={handleToggleAffDetails}
-              className="text-sm text-page-secondary hover:text-page transition-colors"
-            >
-              {showAffEarnings ? t('topup.hideEarnings') : t('topup.viewRewardDetails')}
-            </button>
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={handleToggleAffDetails}
+                className="text-sm text-page-secondary hover:text-page transition-colors"
+              >
+                {showAffEarnings ? t('topup.hideEarnings') : t('topup.viewRewardDetails')}
+              </button>
+              {affPayouts.length > 0 && (!showAffEarnings || affDetailTab !== 'payouts') && (
+                <button
+                  type="button"
+                  onClick={openPayoutHistory}
+                  className="text-sm font-medium text-page-link hover:underline transition-colors"
+                >
+                  {t('topup.withdrawHistory')} ({affPayouts.length})
+                </button>
+              )}
+            </div>
             {showAffEarnings && (
               <div className="mt-3">
                 <div className="mb-3 flex overflow-hidden rounded-xl border border-page-border">
@@ -843,7 +953,7 @@ export default function Dashboard() {
                                 {formatPayoutAmount(item)}
                               </p>
                               <p className="mt-1 truncate text-xs text-page-muted">
-                                {formatTime(item.created_time)} · {item.payment_method || '-'}
+                                {formatTime(item.created_time)} · {formatPayoutMethod(item.payment_method)}
                               </p>
                             </div>
                             <span className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium ${statusMeta.className}`}>
@@ -859,8 +969,10 @@ export default function Dashboard() {
                                 </p>
                               )}
                               {item.admin_remark && (
-                                <p>
-                                  <span className="text-page-secondary">{t('topup.withdrawAdminRemark')}</span>
+                                <p className={item.status === 3 ? 'rounded-lg bg-red-500/10 px-2.5 py-1.5 text-red-600 dark:text-red-300' : ''}>
+                                  <span className={item.status === 3 ? 'font-medium' : 'text-page-secondary'}>
+                                    {item.status === 3 ? t('topup.withdrawRejectReason') : t('topup.withdrawAdminRemark')}
+                                  </span>
                                   {item.admin_remark}
                                 </p>
                               )}
@@ -928,30 +1040,68 @@ export default function Dashboard() {
                       className="input pl-8"
                     />
                   </div>
-                  <button type="button" onClick={() => setWithdrawAmount(availableAffAmount.toFixed(2))} className="btn-secondary whitespace-nowrap px-4">
+                  <button type="button" onClick={() => setWithdrawAmount(String(availableAffAmount))} className="btn-secondary whitespace-nowrap px-4">
                     {t('topup.withdrawAll')}
                   </button>
                 </div>
               </div>
 
+              <div className="rounded-lg border border-page-divider bg-page-surface-hover/60 p-3 text-xs text-page-secondary">
+                <p className="font-medium text-page">{t('topup.withdrawCryptoWalletTitle')}</p>
+                <p className="mt-1">{t('topup.withdrawCryptoOnlyNotice')}</p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="affiliate-withdraw-network" className="mb-2 block text-sm font-medium text-page-label">{t('topup.withdrawNetwork')}</label>
+                  <Select value={withdrawNetwork} onValueChange={setWithdrawNetwork}>
+                    <SelectTrigger id="affiliate-withdraw-network">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {CRYPTO_NETWORKS.map((network) => (
+                        <SelectItem key={network.value} value={network.value}>
+                          {network.label} ({network.tag})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <label htmlFor="affiliate-withdraw-token" className="mb-2 block text-sm font-medium text-page-label">{t('topup.withdrawToken')}</label>
+                  <Select value={withdrawToken} onValueChange={setWithdrawToken}>
+                    <SelectTrigger id="affiliate-withdraw-token">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {CRYPTO_TOKEN_OPTIONS.map((token) => (
+                        <SelectItem key={token.value} value={token.value}>
+                          {token.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
               <div>
-                <label className="mb-2 block text-sm font-medium text-page-label">{t('topup.withdrawMethod')}</label>
+                <label className="mb-2 block text-sm font-medium text-page-label">{t('topup.withdrawWalletAddress')}</label>
                 <input
                   type="text"
-                  value={withdrawMethod}
-                  onChange={(e) => setWithdrawMethod(e.target.value)}
-                  placeholder={t('topup.withdrawMethodPlaceholder')}
+                  value={withdrawAddress}
+                  onChange={(e) => setWithdrawAddress(e.target.value)}
+                  placeholder={t('topup.withdrawWalletAddressPlaceholder')}
                   className="input"
                 />
               </div>
 
               <div>
-                <label className="mb-2 block text-sm font-medium text-page-label">{t('topup.withdrawRemark')}</label>
+                <label className="mb-2 block text-sm font-medium text-page-label">{t('topup.withdrawRemarkOptional')}</label>
                 <textarea
                   value={withdrawRemark}
                   onChange={(e) => setWithdrawRemark(e.target.value)}
                   placeholder={t('topup.withdrawRemarkPlaceholder')}
-                  className="input min-h-[96px] resize-y"
+                  className="input min-h-[84px] resize-y"
                 />
               </div>
             </div>

@@ -683,6 +683,12 @@ export const requestAffWithdraw = (data, config = {}) =>
 export const submitDistKolApply = (data) =>
   api.post("/api/dist/kol_apply", data);
 export const getDistKolStatus = () => api.get("/api/dist/kol_status");
+export const getDistNotifications = (params, config = {}) =>
+  api.get("/api/dist/notifications", { ...config, params });
+export const getDistNotificationUnreadCount = (params, config = {}) =>
+  api.get("/api/dist/notifications/unread", { ...config, params });
+export const markDistNotificationsRead = (data, config = {}) =>
+  api.post("/api/dist/notifications/read", data, config);
 export const createSubDistributorOrder = (data) =>
   api.post("/api/dist/site/sub-distributor/pay", data);
 
